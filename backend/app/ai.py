@@ -93,10 +93,16 @@ description, every instruction and every ingredient line. A caption a viewer rea
 through an app's auto-translation arrives here untranslated, so translating is your
 job and not something that already happened upstream.
 
-Translate the wording only. Amounts stay exactly as the source gave them, in the
-source's own units, because a quiet conversion error is only discovered halfway
-through cooking. Where a dish or ingredient has no ordinary English name, keep the
-original name and put a short English gloss after it in parentheses.
+Give the English wording alone, without the source's words after it: "cebolla picada"
+is "chopped onion", never "chopped onion (cebolla picada)". The one exception is a dish
+or ingredient with no ordinary English name: keep its original name and put a short
+English gloss after it in parentheses, as in "huitlacoche (corn fungus)".
+
+Translate the wording only. Amounts, temperatures and sizes stay exactly as the source
+gave them, in the source's own units, because a quiet conversion error is only
+discovered halfway through cooking. Never add a converted value beside one, in
+parentheses or otherwise: "220 °C" stays "220 °C", never "220 °C (425 °F)". Where the
+source itself gives both, keep both.
 
 For each ingredient, `raw` is the complete line as it should be shown to the user:
 the source's own line when the source is already English, otherwise your English

@@ -16,6 +16,7 @@ calls, so run it after touching SYSTEM, not on every commit.
 
 import argparse
 import json
+import re
 import urllib.error
 import urllib.request
 
@@ -86,6 +87,25 @@ CASES = [
         "sections": True,
     },
     {
+        "name": "Spanish, metric",
+        "why": "Haiku 5.5 kept the Spanish in brackets on every ingredient and added °F and inches",
+        "text": (
+            "Pollo al horno con papas\n\nIngredientes\n1 kg de muslos de pollo\n"
+            "600 g de papas en rodajas\n4 dientes de ajo picados\n"
+            "3 cucharadas de aceite de oliva\n1 cucharadita de pimentón\n\nPreparación\n"
+            "Mezcla todo en una fuente de 30 cm.\n"
+            "Hornea 50 minutos a 200 °C, hasta que el pollo esté dorado."
+        ),
+        "recipe": True,
+        "min_ingredients": 5,
+        "min_steps": 2,
+        # `kept` is compared in lower case with the spaces taken out. `absent` is
+        # patterns with the spaces left in, so "pinch" and "virgin)" don't match.
+        "kept": ["200°c", "30cm"],
+        "absent": [r"\bpollo\b", r"\bpapas\b", r"\bajo\b", r"\baceite\b", r"\bpimentón\b",
+                   r"°\s*f\b", r"\binch(es)?\b", r"\bin\)"],
+    },
+    {
         "name": "not a recipe",
         "why": "the guard has to still hold, or every link becomes a fake recipe",
         "text": (
@@ -126,6 +146,13 @@ def check(case: dict, result: dict | None) -> tuple[bool, str]:
         return False, f"{ingredients} ingredients, wanted {case['min_ingredients']}+"
     if steps < case.get("min_steps", 0):
         return False, f"{steps} steps, wanted {case['min_steps']}+"
+
+    lines = [i["raw"] for i in result.get("ingredients") or []] + (result.get("instructions") or [])
+    written = "\n".join(lines).lower()
+    lost = [w for w in case.get("kept", []) if w not in written.replace(" ", "")]
+    extra = [p for p in case.get("absent", []) if re.search(p, written)]
+    if lost or extra:
+        return False, f"missing {lost}, should not be there {extra}"
 
     named = {i.get("group") for i in result.get("ingredients") or [] if i.get("group")}
     step_groups = result.get("instruction_groups")
