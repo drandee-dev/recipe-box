@@ -17,6 +17,7 @@ import datetime as dt
 import hashlib
 import logging
 import os
+import time
 
 from . import supabase
 
@@ -45,11 +46,15 @@ _config = supabase.service_config
 _headers = supabase.headers
 
 
-# Belt and braces on the row read below. PostgREST returns everything unless the
-# project sets a max-rows cap, and a personal box produces a few hundred events a
-# month, so this is not expected to be reached. Asking for it explicitly is what
-# makes reaching it detectable instead of silent.
-ROW_LIMIT = 10000
+# The month is read in pages until one comes back empty. A short page is not the
+# end: the project's own max-rows setting can return fewer rows than asked for. A
+# Haiku 5.5 call costs a few hundredths of a cent, so a total cut off at some
+# number of rows could sit under the budget forever.
+PAGE_ROWS = 1000
+# Limits on the whole read. Reaching either one means the total is unknown, never
+# that the part read so far is the answer.
+MAX_PAGES = 100
+READ_DEADLINE = 15.0
 
 
 def sum_cents(rows) -> float | None:
@@ -197,9 +202,9 @@ def month_spend_cents() -> float | None:
     that the monthly ceiling quietly stopped being enforced. A correct query that
     the deployment refuses is worse than a plain one that runs.
 
-    If exactness at volume ever matters, the fix is a Postgres function called
-    over `/rpc/`, not the aggregate API. At a few hundred rows a month it does
-    not matter yet.
+    If the number of reads ever matters, the fix is a Postgres function called
+    over `/rpc/`, not the aggregate API. At a few hundred rows a month this is
+    one page and an empty one.
     """
     conf = _config()
     if not conf:
@@ -208,38 +213,49 @@ def month_spend_cents() -> float | None:
     start = dt.datetime.now(dt.timezone.utc).replace(
         day=1, hour=0, minute=0, second=0, microsecond=0
     )
+    total = 0.0
+    offset = 0
+    deadline = time.monotonic() + READ_DEADLINE
     try:
         with httpx.Client(timeout=TIMEOUT) as client:
-            resp = client.get(
-                f"{url}/rest/v1/{TABLE}",
-                params={
-                    "select": "cents",
-                    "created_at": f"gte.{start.isoformat()}",
-                    "limit": ROW_LIMIT,
-                },
-                headers=_headers(key),
-            )
-            if resp.status_code >= 400:
-                # Logged with the body because this call fails open, so without
-                # this line a rejection is indistinguishable from a quiet month.
-                log.warning(
-                    "usage lookup rejected (%s): %s. Budget not enforced.",
-                    resp.status_code,
-                    resp.text[:200],
+            for _ in range(MAX_PAGES):
+                if time.monotonic() >= deadline:
+                    break
+                resp = client.get(
+                    f"{url}/rest/v1/{TABLE}",
+                    params={
+                        "select": "cents",
+                        "created_at": f"gte.{start.isoformat()}",
+                        # A fixed order, or pages can repeat or skip rows.
+                        "order": "created_at.asc,id.asc",
+                        "limit": PAGE_ROWS,
+                        "offset": offset,
+                    },
+                    headers=_headers(key),
                 )
-                return None
-            rows = resp.json()
+                if resp.status_code >= 400:
+                    # Logged with the body because this call fails open, so without
+                    # this line a rejection is indistinguishable from a quiet month.
+                    log.warning(
+                        "usage lookup rejected (%s): %s. Budget not enforced.",
+                        resp.status_code,
+                        resp.text[:200],
+                    )
+                    return None
+                rows = resp.json()
+                cents = sum_cents(rows)
+                if cents is None:
+                    return None
+                if not rows:
+                    return total
+                total += cents
+                offset += len(rows)
     except Exception:
         log.exception("usage lookup failed; not enforcing budget")
         return None
 
-    if isinstance(rows, list) and len(rows) >= ROW_LIMIT:
-        # Past this point the total is a floor rather than the answer, which
-        # means the ceiling is being enforced against an undercount.
-        log.warning(
-            "usage lookup hit the %s row limit; spend is being under-counted", ROW_LIMIT
-        )
-    return sum_cents(rows)
+    log.warning("usage lookup stopped after %s rows without reaching the end. Budget not enforced.", offset)
+    return None
 
 
 def record_usage(cents: float, model: str) -> None:
