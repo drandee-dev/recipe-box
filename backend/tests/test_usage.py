@@ -14,11 +14,84 @@ reported rather than reported as zero.
 import os
 import sys
 import unittest
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+from app import usage
 from app.usage import sum_cents  # noqa: E402
+
+
+class FakeTable:
+    """Stands in for httpx.Client: serves rows by limit and offset, and never more
+    than `server_cap` at once, the way a max-rows setting does."""
+
+    def __init__(self, rows, server_cap=10**9, fail_at=None):
+        self.rows, self.server_cap, self.fail_at = rows, server_cap, fail_at
+        self.requests = []
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        return False
+
+    def get(self, _url, *, params, headers):
+        self.requests.append(params)
+        if self.fail_at == len(self.requests):
+            return MagicMock(status_code=500, text="down")
+        size = min(params["limit"], self.server_cap)
+        page = self.rows[params["offset"] : params["offset"] + size]
+        return MagicMock(status_code=200, json=lambda: page)
+
+
+class MonthSpend(unittest.TestCase):
+    """Haiku 5.5 rows are so small that a total cut off at some number of rows
+    never reaches the budget, so the read has to reach the end or say it didn't."""
+
+    def _spend(self, table):
+        with patch("app.usage._config", return_value=("https://db.example", "key")), patch(
+            "app.usage.httpx.Client", return_value=table
+        ):
+            return usage.month_spend_cents()
+
+    def test_every_row_counts_past_the_old_ten_thousand(self):
+        table = FakeTable([{"cents": 0.02}] * 25_001)
+        self.assertAlmostEqual(self._spend(table), 500.02, places=4)
+
+    def test_a_server_cap_below_the_page_size_is_not_the_end(self):
+        table = FakeTable([{"cents": 1}] * 250, server_cap=100)
+        self.assertAlmostEqual(self._spend(table), 250)
+        self.assertEqual([r["offset"] for r in table.requests], [0, 100, 200, 250])
+
+    def test_pages_are_read_in_one_fixed_order(self):
+        table = FakeTable([{"cents": 1}] * 1500)
+        self._spend(table)
+        self.assertEqual({r["order"] for r in table.requests}, {"created_at.asc,id.asc"})
+        self.assertEqual(len({r["created_at"] for r in table.requests}), 1)
+
+    def test_a_quiet_month_is_zero(self):
+        self.assertEqual(self._spend(FakeTable([])), 0.0)
+
+    def test_a_later_page_failing_is_untracked_not_a_partial_total(self):
+        self.assertIsNone(self._spend(FakeTable([{"cents": 1}] * 1500, fail_at=2)))
+
+    def test_a_later_page_in_the_wrong_shape_is_untracked(self):
+        self.assertIsNone(self._spend(FakeTable([{"cents": 1}] * 1000 + [{"cents": "junk"}])))
+
+    def test_the_page_limit_is_untracked_not_a_partial_total(self):
+        table = FakeTable([{"cents": 1}] * 5000)
+        with patch("app.usage.MAX_PAGES", 2):
+            self.assertIsNone(self._spend(table))
+        self.assertEqual(len(table.requests), 2)
+
+    def test_the_deadline_is_untracked_not_a_partial_total(self):
+        table = FakeTable([{"cents": 1}] * 5000)
+        # Start, then one check in time and one past the deadline.
+        ticks = iter([0.0, 1.0, usage.READ_DEADLINE + 1])
+        with patch("app.usage.time.monotonic", side_effect=lambda: next(ticks)):
+            self.assertIsNone(self._spend(table))
+        self.assertEqual(len(table.requests), 1)
 
 
 class SumCents(unittest.TestCase):

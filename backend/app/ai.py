@@ -21,12 +21,13 @@ from .tags import ALLOWED_TAGS, normalize_tags, strip_hashtags
 
 log = logging.getLogger("recipe.ai")
 
-MODEL = "claude-haiku-4-5"
+MODEL = "claude-haiku-5-5"
 # The cap bills only what is generated, so headroom is free on a short recipe. It is
-# here for the long one: a 30-ingredient, 15-step bake is near 1,800 tokens of
-# structured output, and the section fields (a `group` per ingredient, an entry per
-# step) add 200 to 450 more. A generation cut off at the cap returns nothing at all.
-MAX_TOKENS = 3500
+# here for the long one: a 30-ingredient, 15-step bake was near 1,800 tokens of
+# structured output on Haiku 4.5, and the section fields (a `group` per ingredient, an
+# entry per step) added 200 to 450 more. Haiku 5.5 counts the same text as about 30%
+# more tokens. A generation cut off at the cap returns nothing at all.
+MAX_TOKENS = 4600
 MAX_INPUT_CHARS = 12000
 
 # What an image is shrunk to before it is sent. Both limits are the API's own:
@@ -40,9 +41,12 @@ VISION_MAX_PX = 1568
 VISION_MAX_PIXELS = 1_150_000
 VISION_QUALITY = 82
 
-# Haiku 4.5: $1 per Mtok input, $5 per Mtok output.
-_CENTS_PER_INPUT_TOKEN = 100 / 1_000_000
-_CENTS_PER_OUTPUT_TOKEN = 500 / 1_000_000
+# Haiku 5.5: $0.10 per Mtok input, $0.50 per Mtok output, for prompts up to 100K
+# tokens. Past that it costs five times more, but every prompt here stays below it:
+# user text is cut to MAX_INPUT_CHARS, `context` is our own fixed wording, and a
+# call carries at most one image.
+_CENTS_PER_INPUT_TOKEN = 10 / 1_000_000
+_CENTS_PER_OUTPUT_TOKEN = 50 / 1_000_000
 
 MONTHLY_BUDGET_CENTS = int(os.environ.get("AI_MONTHLY_BUDGET_CENTS", "500"))
 
@@ -89,10 +93,16 @@ description, every instruction and every ingredient line. A caption a viewer rea
 through an app's auto-translation arrives here untranslated, so translating is your
 job and not something that already happened upstream.
 
-Translate the wording only. Amounts stay exactly as the source gave them, in the
-source's own units, because a quiet conversion error is only discovered halfway
-through cooking. Where a dish or ingredient has no ordinary English name, keep the
-original name and put a short English gloss after it in parentheses.
+Give the English wording alone, without the source's words after it: "cebolla picada"
+is "chopped onion", never "chopped onion (cebolla picada)". The one exception is a dish
+or ingredient with no ordinary English name: keep its original name and put a short
+English gloss after it in parentheses, as in "huitlacoche (corn fungus)".
+
+Translate the wording only. Amounts, temperatures and sizes stay exactly as the source
+gave them, in the source's own units, because a quiet conversion error is only
+discovered halfway through cooking. Never add a converted value beside one, in
+parentheses or otherwise: "220 °C" stays "220 °C", never "220 °C (425 °F)". Where the
+source itself gives both, keep both.
 
 For each ingredient, `raw` is the complete line as it should be shown to the user:
 the source's own line when the source is already English, otherwise your English
@@ -227,6 +237,9 @@ def _call(content: list, *, system: str, schema: dict, max_tokens: int, budget_n
         response = client.messages.create(
             model=MODEL,
             max_tokens=max_tokens,
+            # On by default, and it spends max_tokens: the crop check's small cap
+            # could run out before its answer, and that failure keeps the crop.
+            thinking={"type": "disabled"},
             system=system,
             output_config={"format": {"type": "json_schema", "schema": schema}},
             messages=[{"role": "user", "content": content}],
@@ -348,7 +361,7 @@ def pick_food_crop(image_b64: str, media_type: str) -> dict:
         {"type": "image", "source": {"type": "base64", "media_type": media_type, "data": image_b64}},
         {"type": "text", "text": "Locate the food, the overlaid text and the people in this cover."},
     ]
-    return _call(blocks, system=PICK_SYSTEM, schema=PICK_SCHEMA, max_tokens=600, budget_note="no boxes returned")
+    return _call(blocks, system=PICK_SYSTEM, schema=PICK_SCHEMA, max_tokens=800, budget_note="no boxes returned")
 
 
 # The second look. Reading a whole cover, the model calls an empty pan with a
@@ -380,7 +393,7 @@ def crop_shows_food(image_b64: str, media_type: str) -> bool:
         {"type": "image", "source": {"type": "base64", "media_type": media_type, "data": image_b64}},
         {"type": "text", "text": "Does this thumbnail mainly show food?"},
     ]
-    answer = _call(blocks, system=CHECK_SYSTEM, schema=CHECK_SCHEMA, max_tokens=30, budget_note="no answer")
+    answer = _call(blocks, system=CHECK_SYSTEM, schema=CHECK_SCHEMA, max_tokens=60, budget_note="no answer")
     return answer.get("shows_food") is not False
 
 
@@ -410,4 +423,4 @@ def pick_frame(image_b64: str, media_type: str) -> dict:
         {"type": "image", "source": {"type": "base64", "media_type": media_type, "data": image_b64}},
         {"type": "text", "text": "Which numbered still best shows the dish?"},
     ]
-    return _call(blocks, system=FRAME_SYSTEM, schema=FRAME_SCHEMA, max_tokens=50, budget_note="no frame chosen")
+    return _call(blocks, system=FRAME_SYSTEM, schema=FRAME_SCHEMA, max_tokens=80, budget_note="no frame chosen")
