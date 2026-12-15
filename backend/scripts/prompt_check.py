@@ -35,8 +35,57 @@ CASES = [
         ),
         "recipe": True,
         "min_ingredients": 5,
+        "max_steps": 0,
         # It literally says "Ingredients:", which is a label and not a part.
         "no_sections": True,
+    },
+    # The made-up steps cases (2026-12-14). A list of ingredients is not a method,
+    # and on 2026-11-30 the model added "season the chicken" or "drizzle with oil"
+    # to 3 of 7 answers. "Seasonings used" still does not state a step (Andre's rule).
+    {
+        "name": "seasonings list and an air fryer time",
+        "why": "post #9: the only method is the time and temperature, so exactly one step",
+        "text": (
+            "easy air fryer chicken | simple recipe and minimal cooking steps (:  "
+            "serving size: 1 chicken breast seasonings used:  salt pepper onion/garlic "
+            "powder thyme paprika parsley lemon juice  1 teaspoon olive oil  air fry at "
+            "375F for 18-20 minutes  #creatorsearchinsights #easyrecipe #airfryerchicken "
+            "#airfryerrecipes #healthycooking #chickenrecipe #highprotein"
+        ),
+        "recipe": True,
+        "min_ingredients": 6,
+        "min_steps": 1,
+        "max_steps": 1,
+    },
+    {
+        "name": "ingredients and an oven time only",
+        "why": "a bare time and temperature is one step, not a method to fill in",
+        "text": (
+            "Crispy garlic parmesan broccoli, my favourite side\n\nIngredients\n"
+            "1 large head broccoli, cut into florets\n2 tbsp olive oil\n"
+            "3 cloves garlic, minced\n1/2 tsp salt\n1/4 tsp chili flakes\n"
+            "2 tbsp grated parmesan\n\n425F for 20 minutes in the oven"
+        ),
+        "recipe": True,
+        "min_ingredients": 6,
+        "min_steps": 1,
+        "max_steps": 1,
+    },
+    {
+        "name": "full numbered method",
+        "why": "the control: the step rule must never drop a step that is written",
+        "text": (
+            "One pan lemon chicken and rice\n\n4 chicken thighs\n1 tsp salt\n"
+            "1 tbsp olive oil\n1 small onion, diced\n1 cup rice\n2 cups chicken stock\n"
+            "1 lemon\n\n1. Rub the salt over the chicken.\n2. Heat the oil in a wide pan "
+            "and brown the chicken for 5 minutes per side, then take it out.\n"
+            "3. Cook the onion in the same pan for 3 minutes.\n4. Stir in the rice and "
+            "stock.\n5. Put the chicken back on top, cover and simmer for 18 minutes.\n"
+            "6. Squeeze the lemon over it and serve."
+        ),
+        "recipe": True,
+        "min_ingredients": 7,
+        "min_steps": 6,
     },
     {
         "name": "ingredients and method",
@@ -146,6 +195,10 @@ def check(case: dict, result: dict | None) -> tuple[bool, str]:
         return False, f"{ingredients} ingredients, wanted {case['min_ingredients']}+"
     if steps < case.get("min_steps", 0):
         return False, f"{steps} steps, wanted {case['min_steps']}+"
+    if "max_steps" in case and steps > case["max_steps"]:
+        # More steps than the text gives means some were made up.
+        made = result.get("instructions")
+        return False, f"{steps} steps, wanted at most {case['max_steps']}: {made}"
 
     lines = [i["raw"] for i in result.get("ingredients") or []] + (result.get("instructions") or [])
     written = "\n".join(lines).lower()

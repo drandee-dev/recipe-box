@@ -71,6 +71,14 @@ infer one from how the food looks.
 Extract only what the text actually states. Do not invent ingredients, quantities,
 or steps that are not there.
 
+A list of ingredients is not a method, whatever heading it sits under: "Ingredients",
+"What you need", "Shopping list". Naming what goes into a dish does not say what to do
+with it, so it never becomes a step. Write no "season the fish", "coat in the oil" or
+"mix everything together" unless the text says to do it. Each step is an action the
+text states. When the only method given is a time and a temperature, as in "bake at
+200C for 25 minutes", that is one step and the recipe has exactly one. The rule runs
+both ways: every step the text does state is kept, however short.
+
 A phrase naming part of the finished dish is not an ingredient. "Cheesecake
 filling", "spiced sugar coating", "the cookie dough" and "creamy garlic sauce"
 say what the dish is made of, not what a cook measures out. A caption that
