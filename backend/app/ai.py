@@ -72,7 +72,7 @@ Extract only what the text actually states. Do not invent ingredients, quantitie
 or steps that are not there.
 
 A list of ingredients is not a method, whatever heading it sits under: "Ingredients",
-"What you need", "Spices used". Naming what goes into a dish does not say what to do
+"What you need", "Shopping list". Naming what goes into a dish does not say what to do
 with it, so it never becomes a step. Write no "season the fish", "coat in the oil" or
 "mix everything together" unless the text says to do it. Each step is an action the
 text states. When the only method given is a time and a temperature, as in "bake at
